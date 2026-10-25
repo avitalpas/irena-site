@@ -23,42 +23,58 @@ export async function onRequestGet(context) {
     const todayIso = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
       .toISOString();
 
-    const payload = {
-      page_size: 1,
-      sorts: [{ property: "תאריך הפצה", direction: "ascending" }],
-      filter: {
+    const queryOne = async (filter, direction) => {
+      const res = await fetch(`https://api.notion.com/v1/databases/${NOTION_SONGS_DB_ID}/query`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${NOTION_TOKEN}`,
+          "Notion-Version": "2022-06-28",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          page_size: 1,
+          sorts: [{ property: "תאריך הפצה", direction }],
+          filter,
+        }),
+      });
+      if (!res.ok) {
+        const t = await res.text().catch(() => "");
+        throw new Error(`Notion query failed: ${t}`);
+      }
+      const data = await res.json();
+      return data?.results?.[0] || null;
+    };
+
+    // שיר עתידי: הקרוב ביותר שעדיין לא הופץ
+    let row = await queryOne(
+      {
         and: [
-          // חייב תאריך הפצה
           { property: "תאריך הפצה", date: { is_not_empty: true } },
-          // תאריך הפצה היום או בעתיד
           { property: "תאריך הפצה", date: { on_or_after: todayIso } },
-          // סטטוס הפצה לא בקבוצת complete (כלומר לא "הופץ כשיר מלא" וכו')
           { property: "סטטוס הפצה", status: { does_not_equal: "הופץ כשיר מלא" } },
         ],
       },
-    };
+      "ascending"
+    );
+    let kind = "upcoming";
 
-    // הערה: אם בעתיד יהיו עוד סטטוסים בקבוצת Complete, עדיף להפוך את זה למסנן "is_not_complete"
-    // אבל ב-API של Notion לפעמים הכי יציב לעבוד מול שם סטטוס ספציפי. אם תרצי, נהפוך את זה לרשימה.
-
-    const res = await fetch(`https://api.notion.com/v1/databases/${NOTION_SONGS_DB_ID}/query`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${NOTION_TOKEN}`,
-        "Notion-Version": "2022-06-28",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-
-    if (!res.ok) {
-      const t = await res.text().catch(() => "");
-      return json(500, { ok: false, error: "Notion query failed", details: t });
+    // אין שיר עתידי: השיר האחרון שהופץ
+    if (!row) {
+      row = await queryOne(
+        {
+          and: [
+            { property: "תאריך הפצה", date: { is_not_empty: true } },
+            { property: "תאריך הפצה", date: { on_or_before: todayIso } },
+            { property: "סטטוס הפצה", status: { equals: "הופץ כשיר מלא" } },
+            // רק שירים מלאים, לא שורטים לסושיאל
+            { property: "גודל", select: { equals: "ליוטיוב" } },
+          ],
+        },
+        "descending"
+      );
+      kind = "released";
     }
 
-    const data = await res.json();
-
-    const row = data?.results?.[0];
     if (!row) return json(200, { ok: true, song: null });
 
     // חילוץ שדות לפי שמות העמודות
@@ -86,6 +102,7 @@ export async function onRequestGet(context) {
 
     return json(200, {
       ok: true,
+      kind,
       song: {
         title,
         releaseDateIso,

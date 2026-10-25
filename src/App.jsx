@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./styles/index.css";
-import coverImg from "./assets/cover.png";
 import logoImg from "./assets/Ira-logo.png";
 
 const LINKS = {
@@ -128,6 +127,10 @@ function Modal({ open, title, onClose, children }) {
   );
 }
 
+const OUT_NOW = { ru: "Уже вышло", he: "יצא עכשיו", en: "Out now" };
+const OUT_NOW_SUB = { ru: "Новая песня уже на всех площадках", he: "השיר החדש כבר בכל הפלטפורמות", en: "The new song is out on all platforms" };
+const LISTEN = { ru: "Слушать:", he: "להאזנה:", en: "Listen:" };
+
 function pick(copy, key, fallback) {
   const v = copy?.[key];
   return v && String(v).trim() ? v : fallback;
@@ -149,6 +152,7 @@ export default function App() {
   const [copy, setCopy] = useState({});
   const [copyStatus, setCopyStatus] = useState("loading");
   const [nextSong, setNextSong] = useState(null);
+  const [songKind, setSongKind] = useState("upcoming");
   const [nextSongStatus, setNextSongStatus] = useState("loading");
   const [emailOpen, setEmailOpen] = useState(false);
   const [reminderEmail, setReminderEmail] = useState("");
@@ -220,6 +224,7 @@ export default function App() {
         if (!res.ok || !data?.ok) throw new Error("bad_song");
         if (!cancelled) {
           setNextSong(data.song || null);
+          setSongKind(data.kind === "released" ? "released" : "upcoming");
           setNextSongStatus("ok");
         }
       } catch (e) {
@@ -271,6 +276,9 @@ export default function App() {
     return {
       comingSoon: pick(copy, "banner.comingSoon", "Coming soon"),
       reminder: pick(copy, "banner.reminder", "Reminder:"),
+      outNow: pick(copy, "banner.outNow", OUT_NOW[lang] || OUT_NOW.en),
+      outNowSub: pick(copy, "banner.outNowSub", OUT_NOW_SUB[lang] || OUT_NOW_SUB.en),
+      listen: pick(copy, "banner.listen", LISTEN[lang] || LISTEN.en),
       dontMiss: pick(copy, "email.cta", "Don't miss release day"),
       getReminder: pick(copy, "email.button", "Get reminder"),
       sending: pick(copy, "email.sending", "Sending…"),
@@ -291,13 +299,17 @@ export default function App() {
       accTitle: pick(copy, "legal.accessibilityTitle", "Accessibility Statement"),
       accBody: pick(copy, "legal.accessibilityBody", "…"),
     };
-  }, [copy]);
+  }, [copy, lang]);
 
-  const bannerDate = nextSongStatus === "ok" ? nextSong?.releaseShort || "—" : "…";
+  const bannerDate = nextSongStatus === "ok" ? nextSong?.releaseShort || "" : "…";
   const ytUrl = nextSongStatus === "ok" ? nextSong?.ytUrl || LINKS.youtubeChannel : "#";
   const spUrl = nextSongStatus === "ok" ? nextSong?.spUrl || LINKS.spotifyArtist : "#";
-  const coverUrl = nextSongStatus === "ok" ? nextSong?.coverUrl || coverImg : coverImg;
+  // עטיפה רק של השיר שמוצג. אם אין לו עטיפה בנושן, לא מציגים תמונה (ולא עטיפה ישנה)
+  const coverUrl = nextSongStatus === "ok" ? nextSong?.coverUrl || null : null;
   const disableButtons = nextSongStatus !== "ok";
+  const isReleased = nextSongStatus === "ok" && !!nextSong && songKind === "released";
+  // אין שום שיר בנושן, או תקלה בטעינה: לא מציגים כרטיס בכלל
+  const showBanner = nextSongStatus === "ok" && !!nextSong;
 
   return (
     <div className={`page ${menuOpen ? "menuOpen" : ""}`}>
@@ -422,18 +434,24 @@ export default function App() {
 
       <main id="top">
         <section className="hero heroFull">
-          <div className="comingCard" role="group" aria-label="Coming soon">
-            <div className="comingCompact">
-              <div className="comingCover">
-                <img className="coverImg" src={coverUrl} alt="Next release cover" />
-              </div>
+          {showBanner && (
+          <div className="comingCard" role="group" aria-label={isReleased ? "Out now" : "Coming soon"}>
+            <div className={`comingCompact ${coverUrl ? "" : "noCover"}`}>
+              {coverUrl && (
+                <div className="comingCover">
+                  <img className="coverImg" src={coverUrl} alt={nextSong?.title ? `${nextSong.title} cover` : "Release cover"} />
+                </div>
+              )}
               <div className="comingInfo">
                 <div className="comingTopLine">
-                  <span className="comingTitle">{t.comingSoon}</span>
+                  <span className="comingTitle">{isReleased ? t.outNow : t.comingSoon}</span>
                   <span className="comingDate">{bannerDate}</span>
                 </div>
-                <div className="comingSub">{pick(copy, "banner.subtitle", "New single is almost here")}</div>
-                <div className="ctaAbove">{t.reminder}</div>
+                {nextSong?.title && <div className="comingSong">{nextSong.title}</div>}
+                <div className="comingSub">
+                  {isReleased ? t.outNowSub : pick(copy, "banner.subtitle", "New single is almost here")}
+                </div>
+                <div className="ctaAbove">{isReleased ? t.listen : t.reminder}</div>
                 <div className="remindRow" role="group" aria-label="Choose reminder">
                   <a
                     className="remindBtn yt"
@@ -457,6 +475,7 @@ export default function App() {
                   >
                     <span className="remindIcon"><Icon name="spotify" /></span>
                   </a>
+                  {!isReleased && (
                   <button
                     className="remindBtn em"
                     type="button"
@@ -465,8 +484,9 @@ export default function App() {
                   >
                     <span className="remindIcon"><Icon name="mail" /></span>
                   </button>
+                  )}
                 </div>
-                {emailOpen && (
+                {emailOpen && !isReleased && (
                   <div className="emailPop" role="group" aria-label="Email reminder form">
                     <div className="emailCta">{t.dontMiss}</div>
                     <form className="emailForm" onSubmit={submitReminder}>
@@ -541,6 +561,7 @@ export default function App() {
               </div>
             </div>
           </div>
+          )}
           <a
             className="playPill playPillSmall"
             href={LINKS.spotifyArtist}

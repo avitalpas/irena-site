@@ -61,6 +61,8 @@
   align-items: center;
 }
 
+.comingCompact.noCover { grid-template-columns: 1fr; }
+
 .comingCover {
   width: 86px;
   height: 86px;
@@ -101,6 +103,17 @@
   font-weight: 950;
   letter-spacing: 0.10em;
   color: rgba(13, 9, 6, 0.82);
+  white-space: nowrap;
+}
+
+.comingSong {
+  margin-top: 4px;
+  color: rgba(13, 9, 6, 0.92);
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -332,6 +345,8 @@
     gap: 14px;
   }
 
+  .comingCompact.noCover { grid-template-columns: 1fr; }
+
   .comingCover {
     width: 132px;
     height: 132px;
@@ -340,6 +355,7 @@
 
   .comingTitle { font-size: 13px; letter-spacing: 0.18em; }
   .comingDate { font-size: 15px; }
+  .comingSong { margin-top: 6px; font-size: 24px; }
   .comingSub { margin-top: 6px; font-size: 18px; -webkit-line-clamp: 2; }
   .ctaAbove { margin-top: 10px; margin-bottom: 10px; font-size: 11px; }
   .remindRow { gap: 12px; }
