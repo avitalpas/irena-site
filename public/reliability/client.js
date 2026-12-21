@@ -46,7 +46,7 @@ window.PortalNotice=function({el,icon,offset=()=>12,language='he'}={}){
  };
 };
 
-window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avitalhp.workers.dev/report","area":"frontend","rootSelector":"#root","apiOrigins":["https://portal.avitalik-digital.com","https://avitalik-reference-intake.vercel.app"],"externalWriteOrigins":["https://hook.eu1.make.com","https://hook.eu2.make.com","https://hook.us1.make.com"],"optionalMeasurementScripts":["https://www.googletagmanager.com/gtag/js"]};
+window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avitalhp.workers.dev/report","diagnostics":true,"area":"frontend","rootSelector":"#root","apiOrigins":["https://portal.avitalik-digital.com","https://avitalik-reference-intake.vercel.app"],"externalWriteOrigins":["https://hook.eu1.make.com","https://hook.eu2.make.com","https://hook.us1.make.com"],"optionalMeasurementScripts":["https://www.googletagmanager.com/gtag/js"]};
 'use strict';
 (() => {
   if(window.PortalReliability)return;
@@ -92,9 +92,16 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
   }
   const iconPaths={"warning-circle":["M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm-8-80V80a8,8,0,0,1,16,0v56a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,172Z"],"check-circle":["M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"],"caret-down":["M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"],"x":["M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"]};
   function icon(name){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 256 256');svg.setAttribute('class','ts-icon');svg.setAttribute('fill','currentColor');svg.setAttribute('aria-hidden','true');for(const d of iconPaths[name]||[]){const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',d);svg.append(p);}return svg;}
-  async function report(kind, area, status) {
+  function diagnostics(resource){
+    if(!config.diagnostics)return {};
+    const ua=navigator.userAgent||'',out={screen:knownAreas.has(pageArea)?pageArea:'frontend',browser:/Edg\//.test(ua)?'edge':/Firefox\//.test(ua)?'firefox':/Chrome\//.test(ua)?'chrome':/Safari\//.test(ua)?'safari':'other',os:/Android/.test(ua)?'android':/iPhone|iPad|iPod/.test(ua)?'ios':/Windows/.test(ua)?'windows':/Macintosh/.test(ua)?'macos':/Linux/.test(ua)?'linux':'other'};
+    if(typeof config.build==='string'&&/^[A-Za-z0-9_.-]{1,96}$/.test(config.build))out.build=config.build;
+    if(resource){try{const u=new URL(resource,location.href);out.resource=u.origin===location.origin&&/^\/(?:assets|reliability)\/[A-Za-z0-9_.-]{1,96}\.(?:js|css)$/.test(u.pathname)?u.pathname.split('/').at(-1):'unidentified-resource';}catch{out.resource='unidentified-resource';}}
+    return out;
+  }
+  async function report(kind, area, status, diagnostic={}) {
     if (!config.endpoint || navigator.onLine === false || kind === 'offline' || ['localhost','127.0.0.1','[::1]'].includes(location.hostname)) return;
-    const key = 'portal-incident-' + area + '-' + kind + '-' + status;
+    const key = 'portal-incident-' + area + '-' + kind + '-' + status + '-' + (diagnostic.resource||'');
     if(reporting.has(key))return;
     let previous = reported.get(key) || 0;
     try { previous = Math.max(previous, Number(sessionStorage.getItem(key)) || 0); } catch {}
@@ -104,7 +111,7 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
     try {
       const response = await nativeFetch(config.endpoint, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'omit',
-        body: JSON.stringify({ kind, area, ...(status ? { status } : {}) }), signal: controller.signal,
+        body: JSON.stringify({ kind, area, ...(status ? { status } : {}),...diagnostic }), signal: controller.signal,
       });
       if (response.ok) {
         const at = Date.now(); reported.set(key, at);
@@ -113,9 +120,9 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
     } catch { /* Failure of reporting must not interrupt the portal or report itself. */ }
     finally { clearTimeout(timer); reporting.delete(key); }
   }
-  function fail(kind, area = document.body?.dataset?.reliabilityArea || pageArea, status = 0) {
+  function fail(kind, area = document.body?.dataset?.reliabilityArea || pageArea, status = 0, resource = '') {
     if (!Object.hasOwn(texts, kind)) return '';
-    if(!document.body){earlyFailure={kind,area,status};return '';}
+    if(!document.body){earlyFailure={kind,area,status,resource};return '';}
     boot ||= document.getElementById('portal-boot');
     if (!knownAreas.has(area)) area = pageArea;
     status = kind === 'server' && Number.isInteger(status) && status >= 500 && status <= 599 ? status : 0;
@@ -141,7 +148,7 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
         notice.show(title, { detail, actionLabel: retry, ...(!ready ? { action: () => location.reload() } : {}) });
       }
     }
-    report(kind, area, status);
+    report(kind, area, status, diagnostics(resource));
     return key;
   }
   function checkReady() {
@@ -158,7 +165,7 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
   const observer=new MutationObserver(checkReady);
   observer.observe(document.documentElement||document.body,{childList:true,subtree:true});
   document.addEventListener?.('DOMContentLoaded',()=>{
-    if(earlyFailure){const failure=earlyFailure;earlyFailure=null;fail(failure.kind,failure.area,failure.status);}
+    if(earlyFailure){const failure=earlyFailure;earlyFailure=null;fail(failure.kind,failure.area,failure.status,failure.resource);}
     else checkReady();
   },{once:true});
   // Only explicitly inventoried external measurement scripts are optional.
@@ -180,7 +187,7 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
   }
   window.addEventListener('error', event => {
     if (event.target?.tagName === 'SCRIPT' || (event.target?.tagName==='LINK' && event.target.rel==='stylesheet')) {
-      if (!optionalMeasurementScript(event.target)) fail('resource');
+      if (!optionalMeasurementScript(event.target)) fail('resource',undefined,0,event.target.src||event.target.href);
     }
     else if (event.error) fail('script');
   }, true);
