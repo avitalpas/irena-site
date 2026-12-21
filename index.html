@@ -20,7 +20,11 @@
     <meta name="twitter:description" content="New release — listen on Spotify & YouTube." />
     <meta name="twitter:image" content="https://irenapasternak.com/og.png" />
     <!-- Icons -->
-    <link rel="icon" type="image/png" href="/favicon.png" />
+    <!-- reliability:head -->
+<link rel="stylesheet" href="/reliability/client.css">
+<script src="/reliability/client.js"></script>
+<!-- /reliability:head -->
+<link rel="icon" type="image/png" href="/favicon.png" />
     <!-- Google Analytics -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-TV2WTTQTRP"></script>
     <script>
@@ -30,8 +34,10 @@
       gtag('config', 'G-TV2WTTQTRP');
     </script>
   </head>
-  <body>
-    <div id="root"></div>
+  <body data-reliability-area="frontend">
+<!-- reliability:boot --><section id="portal-boot" role="status" aria-live="polite"><strong>העמוד נטען</strong></section><!-- /reliability:boot -->
+
+<div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

@@ -1,0 +1,24 @@
+/* Generated from shared operational notice styles. */
+#portal-boot{position:fixed;inset:0;z-index:10000;background:#fcf5ee;min-height:100svh;display:grid;place-content:center;text-align:center;gap:12px;padding:24px;font-family:inherit;color:#403a35}#portal-boot[hidden]{display:none}#portal-boot p{font-size:14px;margin:0}#portal-boot button{justify-self:center;border:1px solid #ded7cf;border-radius:7px;padding:8px 14px;background:#faf8f5;color:#40362d;font:inherit}#portal-boot strong{font-size:16px;font-weight:500}.tais-space.sc-notice-stack{position:fixed;z-index:10020;inset-inline:12px;margin-inline:auto;width:max-content;max-width:calc(100vw - 24px);pointer-events:none;font-family:Rubik,sans-serif;direction:rtl;display:block;min-height:0;height:auto;padding:0;background:none;overflow:visible}.tais-space .sc-notice{pointer-events:auto}.tais-space .sc-notice button{font-family:inherit;cursor:pointer;border:0;background:transparent}.tais-space .ts-icon{width:18px;height:18px}.sc-notice button:focus-visible{outline:2px solid #8f2d25;outline-offset:2px}
+
+.tais-space .sc-notice{display:block;padding:0;width:min(350px,calc(100vw - 24px));overflow:hidden;background:#fff;border:1px solid #e7e3df;border-radius:12px;box-shadow:0 5px 9px #29221d0a,0 15px 35px #29221d12;color:#302b27}
+.tais-space .sc-notice-heading{display:flex;align-items:center;gap:8px;padding:11px 12px}
+.tais-space .sc-notice-heading>strong{flex:1;min-width:0;font-size:12px;line-height:1.45;font-weight:500;white-space:nowrap}
+.tais-space .sc-notice-symbol{display:grid;place-items:center;color:#a1463e;flex:none}
+.tais-space .sc-notice-symbol>.ts-icon{width:21px;height:21px}
+.tais-space .sc-notice.is-success .sc-notice-symbol{color:#67ad83}
+.tais-space .sc-notice-expand,.tais-space .sc-notice-close{display:grid;place-items:center;width:26px;height:26px;padding:4px;color:#8a8682;flex:none}
+.tais-space .sc-notice-expand>.ts-icon,.tais-space .sc-notice-close>.ts-icon{width:16px;height:16px}
+.tais-space .sc-notice-expand.is-expanded>.ts-icon{rotate:180deg}
+.tais-space .sc-notice-detail{padding:0 12px 11px 12px;font-size:13px;line-height:1.65}
+.tais-space .sc-notice-detail[hidden]{display:none}
+.tais-space .sc-notice-detail p{margin:0 0 10px;color:#625b55}
+.tais-space .sc-notice .sc-notice-action{border:1px solid #ded7cf;border-radius:7px;padding:5px 9px;background:#faf8f5;color:#40362d;font-size:13px}
+.tais-space .sc-notice-timer{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 12px;background:#f6f6f5;font-size:10px;line-height:1.3;color:#77716b}
+.tais-space .sc-notice-timer b{font-variant-numeric:tabular-nums;color:#403a35;font-weight:500}
+.tais-space .sc-notice .sc-notice-stop{padding:2px 0;color:#4f4740;font-size:10px;line-height:1.3}
+.tais-space .sc-notice-progress{height:3px;background:#eeece9;direction:rtl}
+.tais-space .sc-notice-progress-fill{display:block;height:100%;width:0;background:#a1463e;transition:width .1s linear}
+.tais-space .sc-notice.is-success .sc-notice-progress-fill{background:#67ad83}
+@media(max-width:400px){.tais-space .sc-notice-heading{padding:11px 12px;gap:8px}.tais-space .sc-notice-heading>strong{font-size:12px}.tais-space .sc-notice-timer{padding-inline:12px}}
+@media(prefers-reduced-motion:reduce){.tais-space .sc-notice-progress-fill{transition:none}}
