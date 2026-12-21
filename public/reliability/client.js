@@ -46,7 +46,7 @@ window.PortalNotice=function({el,icon,offset=()=>12,language='he'}={}){
  };
 };
 
-window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avitalhp.workers.dev/report","area":"frontend","rootSelector":"#root","apiOrigins":["https://portal.avitalik-digital.com","https://avitalik-reference-intake.vercel.app"],"externalWriteOrigins":["https://hook.eu1.make.com","https://hook.eu2.make.com","https://hook.us1.make.com"]};
+window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avitalhp.workers.dev/report","area":"frontend","rootSelector":"#root","apiOrigins":["https://portal.avitalik-digital.com","https://avitalik-reference-intake.vercel.app"],"externalWriteOrigins":["https://hook.eu1.make.com","https://hook.eu2.make.com","https://hook.us1.make.com"],"optionalMeasurementScripts":["https://www.googletagmanager.com/gtag/js"]};
 'use strict';
 (() => {
   if(window.PortalReliability)return;
@@ -161,8 +161,27 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
     if(earlyFailure){const failure=earlyFailure;earlyFailure=null;fail(failure.kind,failure.area,failure.status);}
     else checkReady();
   },{once:true});
+  // Only explicitly inventoried external measurement scripts are optional.
+  // Never suppress all third-party resources: an external dependency can be essential.
+  function optionalMeasurementScript(target) {
+    if (target?.tagName !== 'SCRIPT' || !target.src) return false;
+    try {
+      const failed = new URL(target.src, location.href);
+      if (failed.protocol !== 'https:' || failed.origin === location.origin) return false;
+      const sources = config.optionalMeasurementScripts;
+      return (Array.isArray(sources) ? sources : []).some(source => {
+        try {
+          const allowed = new URL(source);
+          return allowed.protocol === 'https:' && !allowed.search && !allowed.hash
+            && failed.origin === allowed.origin && failed.pathname === allowed.pathname;
+        } catch { return false; }
+      });
+    } catch { return false; }
+  }
   window.addEventListener('error', event => {
-    if (event.target?.tagName === 'SCRIPT' || (event.target?.tagName==='LINK' && event.target.rel==='stylesheet')) fail('resource');
+    if (event.target?.tagName === 'SCRIPT' || (event.target?.tagName==='LINK' && event.target.rel==='stylesheet')) {
+      if (!optionalMeasurementScript(event.target)) fail('resource');
+    }
     else if (event.error) fail('script');
   }, true);
   window.addEventListener('unhandledrejection', event => {
