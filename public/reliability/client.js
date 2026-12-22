@@ -46,7 +46,7 @@ window.PortalNotice=function({el,icon,offset=()=>12,language='he'}={}){
  };
 };
 
-window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avitalhp.workers.dev/report","diagnostics":true,"area":"frontend","rootSelector":"#root","apiOrigins":["https://portal.avitalik-digital.com","https://avitalik-reference-intake.vercel.app"],"externalWriteOrigins":["https://hook.eu1.make.com","https://hook.eu2.make.com","https://hook.us1.make.com"],"optionalMeasurementScripts":["https://www.googletagmanager.com/gtag/js"]};
+window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avitalhp.workers.dev/report","diagnostics":true,"notificationPolicy":2,"area":"frontend","rootSelector":"#root","apiOrigins":["https://portal.avitalik-digital.com","https://avitalik-reference-intake.vercel.app"],"externalWriteOrigins":["https://hook.eu1.make.com","https://hook.eu2.make.com","https://hook.us1.make.com"],"optionalMeasurementScripts":["https://www.googletagmanager.com/gtag/js"]};
 'use strict';
 (() => {
   if(window.PortalReliability)return;
@@ -99,13 +99,25 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
     if(resource){try{const u=new URL(resource,location.href);out.resource=u.origin===location.origin&&/^\/(?:assets|reliability)\/[A-Za-z0-9_.-]{1,96}\.(?:js|css)$/.test(u.pathname)?u.pathname.split('/').at(-1):'unidentified-resource';}catch{out.resource='unidentified-resource';}}
     return out;
   }
+  let lastInteraction=0;
+  const failuresByRequest=new Map();
+  for(const name of ['pointerdown','keydown'])window.addEventListener(name,e=>{if(e.isTrusted)lastInteraction=Date.now();},{passive:true});
+  function evidence(key,kind,area,status,background=false){
+    if(config.notificationPolicy!==2)return {};
+    const now=Date.now(),old=failuresByRequest.get(key),activity=!background&&lastInteraction&&now-lastInteraction<5000&&document.visibilityState!=='hidden'?'interactive':'background';
+    const row=old&&old.activity===activity&&now-old.last<900000?old:{first:now,count:0};row.count++;row.activity=activity;row.last=now;row.kind=kind;row.area=area;row.status=status;failuresByRequest.delete(key);failuresByRequest.set(key,row);
+    if(failuresByRequest.size>64)failuresByRequest.delete(failuresByRequest.keys().next().value);
+    const duration=Math.min(86400,Math.floor((now-row.first)/1000));
+    return {activity,notification:activity==='interactive'&&row.count>=3&&duration>=300?'actionable':'record',failures:Math.min(86400,row.count),duration};
+  }
+  function recovered(key){const row=failuresByRequest.get(key);if(!row)return;failuresByRequest.delete(key);if(config.notificationPolicy===2)report(row.kind,row.area,row.status,{notification:'record',recovered:true});}
   async function report(kind, area, status, diagnostic={}) {
     if (!config.endpoint || navigator.onLine === false || kind === 'offline' || ['localhost','127.0.0.1','[::1]'].includes(location.hostname)) return;
-    const key = 'portal-incident-' + area + '-' + kind + '-' + status + '-' + (diagnostic.resource||'');
+    const key = 'portal-incident-' + area + '-' + kind + '-' + status + '-' + (diagnostic.resource||'') + '-' + (diagnostic.notification||'') + '-' + !!diagnostic.recovered;
     if(reporting.has(key))return;
     let previous = reported.get(key) || 0;
     try { previous = Math.max(previous, Number(sessionStorage.getItem(key)) || 0); } catch {}
-    if (Date.now() - previous < 900000) return;
+    if (!diagnostic.recovered && Date.now() - previous < (config.notificationPolicy===2?60000:900000)) return;
     reporting.add(key);
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 8000);
     try {
@@ -120,7 +132,7 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
     } catch { /* Failure of reporting must not interrupt the portal or report itself. */ }
     finally { clearTimeout(timer); reporting.delete(key); }
   }
-  function fail(kind, area = document.body?.dataset?.reliabilityArea || pageArea, status = 0, resource = '') {
+  function fail(kind, area = document.body?.dataset?.reliabilityArea || pageArea, status = 0, resource = '', assessment = {}) {
     if (!Object.hasOwn(texts, kind)) return '';
     if(!document.body){earlyFailure={kind,area,status,resource};return '';}
     boot ||= document.getElementById('portal-boot');
@@ -148,7 +160,7 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
         notice.show(title, { detail, actionLabel: retry, ...(!ready ? { action: () => location.reload() } : {}) });
       }
     }
-    report(kind, area, status, diagnostics(resource));
+    report(kind, area, status, {...diagnostics(resource),...(config.notificationPolicy===2?{notification:'record'}:{}),...assessment});
     return key;
   }
   function checkReady() {
@@ -162,6 +174,9 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
     clearTimeout(watchdog);observer.disconnect();
   }
   const watchdog=config.externalBoot?0:setTimeout(()=>{if(!ready)fail('startup');},25000);
+  if(config.notificationPolicy===2)setTimeout(()=>{
+    if(!ready&&document.visibilityState==='visible')fail('startup',undefined,0,'',{notification:'actionable',activity:'startup',failures:1,duration:90});
+  },90000);
   const observer=new MutationObserver(checkReady);
   observer.observe(document.documentElement||document.body,{childList:true,subtree:true});
   document.addEventListener?.('DOMContentLoaded',()=>{
@@ -198,15 +213,19 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
     let url;
     try { url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.href); }
     catch { return nativeFetch(input, options); }
+    const background=options?.portalBackground===true;
+    if(options&&Object.hasOwn(options,'portalBackground')){const {portalBackground,...nativeOptions}=options;options=nativeOptions;}
     const area = areaFor(url,options?.method||input?.method||'GET');
+    const requestKey=url.origin+url.pathname+':'+(options?.method||input?.method||'GET');
     if (!area) return nativeFetch(input, options);
     let slowKey = '';
     // Observe elapsed time; do not cancel, replay or change the original request.
     const timer = setTimeout(() => { slowKey = fail('timeout', area); }, 20000);
     try {
       const response = await nativeFetch(input, options);
-      if (response.status >= 500) fail('server', area, response.status);
-      else if (slowKey && last === slowKey) { notice?.dispose(); last = ''; }
+      if (response.status >= 500) fail('server', area, response.status,'',evidence(requestKey,'server',area,response.status,background));
+      else if(response.status>=200&&response.status<400)recovered(requestKey);
+      if (response.status<500 && slowKey && last === slowKey) { notice?.dispose(); last = ''; }
       if(typeof response.json==='function'){
         const readJSON=response.json;
         try{response.json=async function(...args){try{return await readJSON.apply(this,args);}catch(error){if(response.status>=200&&response.status<300)fail('response',area);throw error;}};}catch{}
@@ -214,7 +233,7 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
       return response;
     } catch (error) {
       const signal = options?.signal || input?.signal;
-      if (!(error.name === 'AbortError' && signal?.aborted)) fail(navigator.onLine === false ? 'offline' : 'network', area);
+      if (!(error.name === 'AbortError' && signal?.aborted)) fail(navigator.onLine === false ? 'offline' : 'network', area,0,'',navigator.onLine===false?{}:evidence(requestKey,'network',area,0,background));
       throw error;
     } finally { clearTimeout(timer); }
   };
