@@ -46,7 +46,7 @@ window.PortalNotice=function({el,icon,offset=()=>12,language='he'}={}){
  };
 };
 
-window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avitalhp.workers.dev/report","diagnostics":true,"notificationPolicy":2,"area":"frontend","rootSelector":"#root","apiOrigins":["https://portal.avitalik-digital.com","https://avitalik-reference-intake.vercel.app"],"externalWriteOrigins":["https://hook.eu1.make.com","https://hook.eu2.make.com","https://hook.us1.make.com"],"optionalMeasurementScripts":["https://www.googletagmanager.com/gtag/js"]};
+window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avitalhp.workers.dev/report","diagnostics":true,"notificationPolicy":2,"area":"frontend","rootSelector":"#root","apiOrigins":["https://portal.avitalik-digital.com","https://avitalik-reference-intake.vercel.app"],"externalWriteOrigins":["https://hook.eu1.make.com","https://hook.eu2.make.com","https://hook.us1.make.com"],"optionalMeasurementScripts":["https://www.googletagmanager.com/gtag/js"],"resourceLabels":{"/favicon.png":"asset-78108a7de2bfe278","/icons.svg":"asset-5a777f8db4ea8759","/og.png":"asset-9f3eab180d36d01f"},"build":"be7be63677bea3df"};
 'use strict';
 (() => {
   if(window.PortalReliability)return;
@@ -63,7 +63,8 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
     return apiAreas[url.pathname] || document.body?.dataset?.reliabilityArea || pageArea;
   }
   let ready = false, notice = null, last = '';
-  const reported = new Map(), reporting = new Set();
+  const reported = new Map(), reporting = new Set(),requestOutcomes=new Map();
+  let requestSequence=0;
   const texts = {
     server: ['תקלה בשרת הפורטל', 'שרת הפורטל החזיר שגיאה.'],
     network: ['החיבור לפורטל נכשל', 'לא התקבלה תשובה מהשרת. לא ניתן לקבוע אם הכשל בחיבור או בשירות.'],
@@ -96,12 +97,99 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
     if(!config.diagnostics)return {};
     const ua=navigator.userAgent||'',out={screen:knownAreas.has(pageArea)?pageArea:'frontend',browser:/Edg\//.test(ua)?'edge':/Firefox\//.test(ua)?'firefox':/Chrome\//.test(ua)?'chrome':/Safari\//.test(ua)?'safari':'other',os:/Android/.test(ua)?'android':/iPhone|iPad|iPod/.test(ua)?'ios':/Windows/.test(ua)?'windows':/Macintosh/.test(ua)?'macos':/Linux/.test(ua)?'linux':'other'};
     if(typeof config.build==='string'&&/^[A-Za-z0-9_.-]{1,96}$/.test(config.build))out.build=config.build;
-    if(resource){try{const u=new URL(resource,location.href);out.resource=u.origin===location.origin&&/^\/(?:assets|reliability)\/[A-Za-z0-9_.-]{1,96}\.(?:js|css)$/.test(u.pathname)?u.pathname.split('/').at(-1):'unidentified-resource';}catch{out.resource='unidentified-resource';}}
+    if(resource){try{const u=new URL(resource,location.href);const label=u.origin===location.origin&&config.resourceLabels?.[u.pathname];out.resource=typeof label==='string'&&/^asset-[a-f0-9]{16}$/.test(label)?label:u.origin===location.origin&&/^\/(?:assets|reliability)\/[A-Za-z0-9_.-]{1,96}\.(?:js|css)$/.test(u.pathname)?u.pathname.split('/').at(-1):'unidentified-resource';}catch{out.resource='unidentified-resource';}}
     return out;
   }
   let lastInteraction=0;
+  const failureCatalog=config.failurePolicy===1?window.PortalFailures:null;
+  const visibleIssues=new Map(),failedRequests=new Map(),activeIssues=new Map();
+  let issueRefresh=false;
+  function clearIssue(feature){const row=activeIssues.get(feature);row?.notice?.dispose();visibleIssues.get(feature)?.remove?.();visibleIssues.delete(feature);activeIssues.delete(feature);failedRequests.delete(feature);}
+
+  function reconcileIssues(){
+    if(!failureCatalog||issueRefresh)return;
+    for(const [feature,row]of activeIssues){
+      if(row.context.route!==location.pathname+location.hash||row.context.isCurrent&&!row.context.isCurrent()){clearIssue(feature);continue;}
+      const current=visibleIssues.get(feature),selector=failureCatalog.selectors[row.context.feature],preferred=selector&&document.querySelector(selector);
+      if(!current?.isConnected||preferred&&preferred.contains&&!preferred.contains(current)){issueRefresh=true;setTimeout(()=>{issueRefresh=false;if(activeIssues.get(feature)===row)showRequestIssue(row.context,row.kind,row.assessment,row.delivery);},0);break;}
+    }
+  }
+  function showRequestIssue(context,kind,assessment,delivery){
+    if(!failureCatalog||context.route!==location.pathname+location.hash||context.isCurrent&&!context.isCurrent())return;
+    const issue=assessment.issueCode||(kind==='timeout'?'timeout':kind==='response'?'invalid-response':kind==='network'?'connection':'unavailable');
+    let message=failureCatalog.message(context,issue);
+    const write=context.action==='write';
+    let host=(context.host?.isConnected?context.host:null)||(write&&context.control?.isConnected?context.control.closest?.('form,dialog,[role=dialog]'):null)||document.querySelector(failureCatalog.selectors[context.feature]||'main')||document.querySelector('main')||document.getElementById('app');
+    if(!host)return;
+    const unavailableSpace=context.screen==='app'&&document.querySelector('main.ts-is-loading > .ts-empty');
+    if(unavailableSpace){
+      context={...context,feature:'workshop'};message=failureCatalog.message(context,issue);host=unavailableSpace;
+      for(const [feature]of visibleIssues)if(feature!=='workshop')clearIssue(feature);
+    }
+    const previous=activeIssues.get(context.feature);
+    const keys=failedRequests.get(context.feature)||new Set();keys.add(context.issueKey||context.feature);
+    let row=previous;
+    if(!row||row.context.issueKey!==context.issueKey||row.issue!==issue){
+      clearIssue(context.feature);
+      const node=el('div',{class:'portal-issue','data-portal-issue':context.feature});
+      row={context,kind,assessment,delivery,issue,node,accepted:false};
+      const detail=()=>{
+        const measured=row.assessment.responseStatus>=500?'השרת החזיר שגיאה '+row.assessment.responseStatus+'.':row.kind==='timeout'?'תשובת השרת לא התקבלה לאחר 20 שניות.':row.kind==='offline'?'הדפדפן מדווח שאין חיבור לרשת.':row.kind==='response'&&issue==='invalid-response'?'התקבלה תשובה בפורמט לא תקין.':'';
+        return [measured,row.accepted?'הדיווח התקבל במערכת התקלות להמשך טיפול.':'טרם התקבל אישור לקליטת הדיווח במערכת התקלות.'].filter(Boolean).join(' ');
+      };
+      const open=()=>{row.indicator.hidden=true;row.notice.show(message,{detail:detail()});};
+      row.indicator=el('button',{type:'button',class:'portal-issue-open',hidden:true,'aria-label':'פתיחת פרטי התקלה: '+message,onclick:open},icon('warning-circle'),el('span',{text:message}));
+      node.append(row.indicator);
+      row.notice=window.PortalNotice({el,icon,container:node,language:language(),onClose:()=>{row.indicator.hidden=false;}});
+      row.updateDetail=()=>{row.notice.updateDetail?.(detail());if(row.receipt)row.receipt.textContent=row.accepted?'הדיווח כבר התקבל במערכת התקלות.':'הדיווח ממתין לאישור קליטה במערכת התקלות.';};
+      activeIssues.set(context.feature,row);visibleIssues.set(context.feature,node);open();
+    }else{row.context=context;row.kind=kind;row.assessment=assessment;row.updateDetail();}
+    failedRequests.set(context.feature,keys);
+    const node=row.node;
+    // Replace only the feature's own short failure placeholder; never replace user input.
+    const candidates=host.querySelectorAll?.('p,.home-calendar-note')||[];
+    const existing=[...candidates].find(n=>!node.contains?.(n)&&!n.closest?.('[data-portal-issue]')&&!n.querySelector?.('input,textarea,button,a')&&n.textContent.length<300&&/לא נטען|לא נטענה|לא נטענ|לא נשמר|לא זמין|לא ניתן|אינו זמין|משהו השתבש|לא הצלחתי/.test(n.textContent));
+    const primarySurface=host===document.querySelector('main')||host===document.getElementById('app')||!!unavailableSpace||host.matches?.('.ct-root,.pr-shell,.ts-main,.tal-main,.mt-root,#documents-main,#wk-root');
+    const onlyFailure=primarySurface&&context.action==='read'&&(existing&&host.textContent.trim()===existing.textContent.trim()||host.childNodes?.length===1&&host.firstChild?.nodeType===3&&/לא הצלחתי|לא נטען|לא ניתן|לא זמין/.test(host.textContent)||host.childNodes?.length===0);
+    if(onlyFailure&&!row.placeholder){
+      row.receipt=el('p',{class:'portal-issue-placeholder-receipt',role:'status','aria-live':'polite'});
+      row.placeholder=el('section',{class:'portal-issue-placeholder','aria-label':'מצב העמוד'},
+        el('span',{class:'portal-issue-placeholder-icon','aria-hidden':'true'},icon('warning-circle')),
+        el('h2',{text:'אוי, יש פה תקלה.'}),el('p',{class:'portal-issue-placeholder-tagline',text:'בלי מתח, אביטל בשטח!'}),row.receipt);
+      node.append(row.placeholder);row.updateDetail();
+    }
+    if(existing)existing.replaceWith(node);
+    else if(!host.contains?.(node)){if(host.childNodes?.length===1&&host.firstChild?.nodeType===3&&/לא הצלחתי|לא נטען|לא ניתן/.test(host.textContent))host.replaceChildren(node);else host.append(node);}
+    checkReady();
+    // Collector acceptance is not proof that the portal maintenance inbox has received it.
+    Promise.resolve(delivery).then(accepted=>{if(accepted&&activeIssues.get(context.feature)===row){row.accepted=true;row.updateDetail();}});
+  }
+
+  function requestContext(url,input,options){
+    if(!failureCatalog)return null;
+    let action='',op='',publicPull=false;
+    try{if(typeof options?.body==='string'&&options.body.length<16384){const body=JSON.parse(options.body);action=typeof body.action==='string'?body.action:'';op=typeof body.op==='string'?body.op:'';publicPull=action==='social'&&op==='analytics-sync'&&body.publicProfile===true;}}catch{}
+    const route=url.pathname.startsWith('/api/')?url.pathname.slice(5).split('/')[0]:'other-api';
+    const context=failureCatalog.classify(route,action,op,location.hash,location.pathname);
+    if(publicPull){context.scope='record';context.action='read';}
+    if(['GET','HEAD'].includes(String(options?.method||input?.method||'GET').toUpperCase()))context.action='read';
+    for(const [flag,feature]of Object.entries({references:'references',presentationAsset:'presentation',landingAsset:'workshop',printing:'printing',workshopMedia:'uploads',financeAsset:'uploads'}))if(url.searchParams.has(flag))context.feature=feature;
+    return {...context,requestAction:action,requestOp:op,issueKey:context.feature+':'+(op||action||context.action),route:location.pathname+location.hash,control:lastControl};
+  }
+  let lastControl=null;
+  function requestDetails(url,input,options,started,response,stage='fetch',cause='connection'){
+    const cfg=config.requestDiagnostics;if(!config.diagnostics||!cfg)return {};
+    const route=url.pathname.startsWith('/api/')?url.pathname.slice(5):'other-api';
+    const out={...(options?.headers&&/^tr-[a-f0-9]{32}$/.test(new Headers(options.headers).get('x-portal-trace')||'')?{traceId:new Headers(options.headers).get('x-portal-trace')}:{}),requestRoute:cfg.routes.includes(route)?route:'other-api',requestOperation:'other',elapsedMs:Math.max(0,Math.min(86400000,Date.now()-started)),failureStage:stage,
+      pageState:['visible','hidden','prerender'].includes(document.visibilityState)?document.visibilityState:'unknown',networkState:typeof navigator.onLine==='boolean'?(navigator.onLine?'online':'offline'):'unknown',failureCause:cause};
+    const method=String(options?.method||input?.method||'GET').toUpperCase();if(['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'].includes(method))out.requestMethod=method;
+    if(typeof options?.body==='string'&&options.body.length<16384){try{const body=JSON.parse(options.body),candidate=['printing','catalog','workshop','social','instagramAnalytics'].includes(body.action)?body.action+'.'+body.op:body.action;if(cfg.operations.includes(candidate))out.requestOperation=candidate;}catch{}}
+    if(Number.isInteger(response?.status)&&response.status>=100&&response.status<=599)out.responseStatus=response.status;
+    try{const id=response?.headers?.get('x-vercel-id');if(typeof id==='string'&&/^(?:[a-z]{3}[0-9]::){0,2}[a-z0-9]{4,8}-[0-9]{10,16}-[a-f0-9]{8,32}$/.test(id))out.requestId=id;}catch{}
+    return out;
+  }
   const failuresByRequest=new Map();
-  for(const name of ['pointerdown','keydown'])window.addEventListener(name,e=>{if(e.isTrusted)lastInteraction=Date.now();},{passive:true});
+  for(const name of ['pointerdown','keydown'])window.addEventListener(name,e=>{if(e.isTrusted){lastInteraction=Date.now();lastControl=e.target;}},{passive:true});
   function evidence(key,kind,area,status,background=false){
     if(config.notificationPolicy!==2)return {};
     const now=Date.now(),old=failuresByRequest.get(key),activity=!background&&lastInteraction&&now-lastInteraction<5000&&document.visibilityState!=='hidden'?'interactive':'background';
@@ -111,13 +199,52 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
     return {activity,notification:activity==='interactive'&&row.count>=3&&duration>=300?'actionable':'record',failures:Math.min(86400,row.count),duration};
   }
   function recovered(key){const row=failuresByRequest.get(key);if(!row)return;failuresByRequest.delete(key);if(config.notificationPolicy===2)report(row.kind,row.area,row.status,{notification:'record',recovered:true});}
+  const OUTBOX='portal-failure-outbox-v1';
+  let flushing=false;
+  function pendingReports(){try{const rows=JSON.parse(localStorage.getItem(OUTBOX)||'[]');return Array.isArray(rows)?rows.filter(r=>r&&Number.isFinite(r.at)&&Date.now()-r.at<86400000).slice(-20):[];}catch{return [];}}
+  const queuedStrings={screen:['admin','app','client','booking','calendar','quotes','forms','documents','social','frontend','backend','auth','summary','presentation','references'],browser:['chrome','edge','firefox','safari','other'],os:['windows','macos','ios','android','linux','other'],failureStage:['fetch','body'],failureCause:['connection','timeout','http','invalid-json','dependency','schema'],pageState:['visible','hidden','prerender','unknown'],networkState:['online','offline','unknown']};
+  function queuedDiagnostics(input){
+    const out={};
+    const enums={...queuedStrings,feature:failureCatalog?Object.keys(failureCatalog.features):[],issueCode:failureCatalog?.issues||[],failureAction:['read','write'],requestRoute:config.requestDiagnostics?.routes||[],requestOperation:config.requestDiagnostics?.operations||[],requestMethod:['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS']};
+    for(const [key,values]of Object.entries(enums))if(input[key]!==undefined){if(!values.includes(input[key]))return null;out[key]=input[key];}
+    for(const [key,min,max]of [['elapsedMs',0,86400000],['responseStatus',100,599],['observedAt',0,9007199254740991]])if(input[key]!==undefined){if(!Number.isInteger(input[key])||input[key]<min||input[key]>max)return null;out[key]=input[key];}
+    for(const key of ['resource','build'])if(input[key]!==undefined){if(typeof input[key]!=='string'||!/^[A-Za-z0-9_.-]{1,96}$/.test(input[key]))return null;out[key]=input[key];}
+    if(input.requestId!==undefined){if(typeof input.requestId!=='string'||!/^(?:[a-z]{3}[0-9]::){0,2}[a-z0-9]{4,8}-[0-9]{10,16}-[a-f0-9]{8,32}$/.test(input.requestId))return null;out.requestId=input.requestId;}
+    if(input.traceId!==undefined){if(typeof input.traceId!=='string'||!/^tr-[a-f0-9]{32}$/.test(input.traceId))return null;out.traceId=input.traceId;}
+    return out;
+  }
+  function queueReport(kind,area,status,diagnostic){
+    if(!config.diagnostics)return;
+    const safe=queuedDiagnostics(diagnostic);if(!safe)return;
+    const data={...safe,kind:kind==='offline'?'network':kind,area,notification:'record',observedAt:safe.observedAt??Date.now()};
+    if(status)data.status=status;
+    const key=[kind,area,status,data.feature,data.issueCode,data.requestRoute,data.requestOperation,data.resource,data.traceId].join(':');
+    try{const rows=pendingReports().filter(r=>r.key!==key);rows.push({key,at:data.observedAt,data});localStorage.setItem(OUTBOX,JSON.stringify(rows.slice(-20)));}catch{/* unavailable storage never implies a saved report */}
+  }
+  async function flushReports(){
+    if(!config.diagnostics||flushing||navigator.onLine===false||!config.endpoint||['localhost','127.0.0.1','[::1]'].includes(location.hostname))return;
+    flushing=true;
+    try{for(const row of pendingReports()){
+      // Persisted diagnostics are untrusted: project onto the same bounded fields.
+      const d=row.data;if(!d||!Object.hasOwn(texts,d.kind)||!knownAreas.has(d.area)||d.notification!=='record'||!Number.isFinite(d.observedAt)||d.observedAt!==row.at)continue;
+      const safe=queuedDiagnostics(d);if(!safe||d.status!==undefined&&(!Number.isInteger(d.status)||d.status<500||d.status>599||d.kind!=='server'))continue;
+      const data={kind:d.kind,area:d.area,notification:'record',...safe,...(d.status?{status:d.status}:{})};
+      let response;try{response=await nativeFetch(config.endpoint,{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(8000)});}catch{break;}
+      if(!response.ok)break;
+      try{localStorage.setItem(OUTBOX,JSON.stringify(pendingReports().filter(r=>r.key!==row.key||r.at!==row.at)));}catch{}
+    }}finally{flushing=false;}
+  }
+  if(config.diagnostics){window.addEventListener('online',()=>{void flushReports();});void flushReports();}
   async function report(kind, area, status, diagnostic={}) {
-    if (!config.endpoint || navigator.onLine === false || kind === 'offline' || ['localhost','127.0.0.1','[::1]'].includes(location.hostname)) return;
-    const key = 'portal-incident-' + area + '-' + kind + '-' + status + '-' + (diagnostic.resource||'') + '-' + (diagnostic.notification||'') + '-' + !!diagnostic.recovered;
+    if(config.diagnostics&&diagnostic.observedAt===undefined)diagnostic={...diagnostic,observedAt:Date.now()};
+    if (!config.endpoint || ['localhost','127.0.0.1','[::1]'].includes(location.hostname)) return;
+    if(navigator.onLine===false||kind==='offline'){queueReport(kind,area,status,diagnostic);return;}
+
+    const key = 'portal-incident-' + area + '-' + kind + '-' + status + '-' + (diagnostic.resource||'') + '-' + (diagnostic.requestRoute||'') + '-' + (diagnostic.requestOperation||'') + '-' + (diagnostic.failureStage||'') + '-' + (diagnostic.notification||'') + '-' + !!diagnostic.recovered + '-' + (diagnostic.feature||'') + '-' + (diagnostic.issueCode||'');
     if(reporting.has(key))return;
     let previous = reported.get(key) || 0;
     try { previous = Math.max(previous, Number(sessionStorage.getItem(key)) || 0); } catch {}
-    if (!diagnostic.recovered && Date.now() - previous < (config.notificationPolicy===2?60000:900000)) return;
+    if (!diagnostic.recovered && Date.now() - previous < (config.notificationPolicy===2?60000:900000)) return true;
     reporting.add(key);
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 8000);
     try {
@@ -128,56 +255,62 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
       if (response.ok) {
         const at = Date.now(); reported.set(key, at);
         try { sessionStorage.setItem(key, String(at)); } catch {}
+        return true;
       }
-    } catch { /* Failure of reporting must not interrupt the portal or report itself. */ }
+      if(response.status>=500)queueReport(kind,area,status,diagnostic);
+    } catch { queueReport(kind,area,status,diagnostic); /* Reporting never replays the business operation. */ }
     finally { clearTimeout(timer); reporting.delete(key); }
   }
-  function fail(kind, area = document.body?.dataset?.reliabilityArea || pageArea, status = 0, resource = '', assessment = {}) {
+  function fail(kind, area = document.body?.dataset?.reliabilityArea || pageArea, status = 0, resource = '', assessment = {}, presentation = 'global') {
     if (!Object.hasOwn(texts, kind)) return '';
-    if(!document.body){earlyFailure={kind,area,status,resource};return '';}
+    // Component owners render their own state; observation must not affect page readiness.
+    const context=presentation&&typeof presentation==='object'?presentation:null;
+    const local = presentation === 'component'||context&&(context.scope!=='page'||context.isCurrent&&!context.isCurrent());
+    if(!document.body && !local){earlyFailure={kind,area,status,resource};return '';}
     boot ||= document.getElementById('portal-boot');
     if (!knownAreas.has(area)) area = pageArea;
     status = kind === 'server' && Number.isInteger(status) && status >= 500 && status <= 599 ? status : 0;
-    clearTimeout(watchdog);
+    if (!local) clearTimeout(watchdog);
     const lang=language();
     let [title, base] = translations[lang]?.[kind]||texts[kind];
+    if(context&&failureCatalog){title=failureCatalog.message(context,assessment.issueCode||(kind==='timeout'?'timeout':'unavailable'));}
     if(config.area){title=title.replaceAll('הפורטל','המערכת');base=base.replaceAll('הפורטל','המערכת');}
     const detail = kind === 'server' && status ? lang==='ru'?'Сервер вернул ошибку '+status+'.':lang==='en'?'The server returned error '+status+'.':'שרת '+(config.area?'המערכת':'הפורטל')+' החזיר שגיאה '+status+'.' : base;
-    const retry=lang==='ru'?'Повторить':lang==='en'?'Retry':'ניסיון נוסף';
-    if (!ready && boot) {
+    if (!local && !ready && boot) {
       boot.hidden = false;
-      boot.replaceChildren(el('strong', { text: title }), el('p', { text: detail }),
-        el('button', { type: 'button', text: retry, onclick: () => location.reload() }));
+      boot.replaceChildren(el('strong', { text: title }), el('p', { text: detail }));
     }
     const key = kind + ':' + area + ':' + status;
-    if (last !== key) {
+    if (!local && last !== key) {
       last = key;
       if (window.PortalNotice) {
         notice?.dispose();
         notice = window.PortalNotice({ el, language:lang, offset: () => 12,
           icon: name => icon(name),
         });
-        notice.show(title, { detail, actionLabel: retry, ...(!ready ? { action: () => location.reload() } : {}) });
+        notice.show(title, { detail });
       }
     }
-    report(kind, area, status, {...diagnostics(resource),...(config.notificationPolicy===2?{notification:'record'}:{}),...assessment});
-    return key;
+    const delivery=report(kind, area, status, {...diagnostics(resource),...(config.notificationPolicy===2?{notification:'record'}:{}),...assessment});
+    if(local&&context&&context.scope!=='record')setTimeout(()=>showRequestIssue(context,kind,assessment,delivery),0);
+    return local ? '' : key;
   }
   function checkReady() {
+    if(ready)return;
     const selector=config.rootSelector;
     const app=(selector?document.querySelector?.(selector):null)||document.getElementById('app')||document.getElementById('root')||document.getElementById('ms-root')||document.body;
     if(!app?.querySelector)return;
-    const nodes=app.querySelectorAll?Array.from(app.querySelectorAll('header,form,button,input,textarea,nav,h1,h2,.portal-login,.gate-card,.u-access')):[app.querySelector('header,form,.portal-login,.gate-card,.u-access')].filter(Boolean);
+    const nodes=app.querySelectorAll?Array.from(app.querySelectorAll('header,form,button,input,textarea,nav,h1,h2,.portal-login,.gate-card,.u-access,[data-portal-issue]')):[app.querySelector('header,form,.portal-login,.gate-card,.u-access')].filter(Boolean);
     if(!nodes.some(node=>!node.closest?.('#portal-boot,.sc-notice-stack')))return;
     ready=true;notice?.dispose();last='';boot ||= document.getElementById('portal-boot');
     if(boot)boot.hidden=true;
-    clearTimeout(watchdog);observer.disconnect();
+    clearTimeout(watchdog);if(!failureCatalog)observer.disconnect();
   }
   const watchdog=config.externalBoot?0:setTimeout(()=>{if(!ready)fail('startup');},25000);
   if(config.notificationPolicy===2)setTimeout(()=>{
     if(!ready&&document.visibilityState==='visible')fail('startup',undefined,0,'',{notification:'actionable',activity:'startup',failures:1,duration:90});
   },90000);
-  const observer=new MutationObserver(checkReady);
+  const observer=new MutationObserver(()=>{checkReady();reconcileIssues();});
   observer.observe(document.documentElement||document.body,{childList:true,subtree:true});
   document.addEventListener?.('DOMContentLoaded',()=>{
     if(earlyFailure){const failure=earlyFailure;earlyFailure=null;fail(failure.kind,failure.area,failure.status,failure.resource);}
@@ -204,6 +337,11 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
     if (event.target?.tagName === 'SCRIPT' || (event.target?.tagName==='LINK' && event.target.rel==='stylesheet')) {
       if (!optionalMeasurementScript(event.target)) fail('resource',undefined,0,event.target.src||event.target.href);
     }
+    else if (failureCatalog&&['IMG','VIDEO','AUDIO','IFRAME'].includes(event.target?.tagName)) {
+      const hasFeedFallback=event.target.tagName==='IMG'&&((typeof event.target.onerror==='function'||event.target.dataset?.socialMediaFallback==='true')&&event.target.closest('.sf-preview,.se-account-picker,.sa-public-post,.sa-publication')||event.target.dataset?.referenceThumbnailFallback==='true'&&event.target.closest('.lb-reference-image'));
+      const context={feature:'uploads',action:'read',scope:hasFeedFallback?'record':'component',screen:pageArea,route:location.pathname+location.hash,host:event.target.parentElement};
+      fail('resource',pageArea,0,event.target.src||'',{feature:'uploads',failureAction:'read',issueCode:'unavailable'},context);
+    }
     else if (event.error) fail('script');
   }, true);
   window.addEventListener('unhandledrejection', event => {
@@ -213,39 +351,53 @@ window.PortalReliabilityConfig={"endpoint":"https://avitalik-portal-alerts.avita
     let url;
     try { url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.href); }
     catch { return nativeFetch(input, options); }
+    if(config.diagnostics)void flushReports();
+    // Only same-origin, explicitly inventoried APIs receive a correlation header.
+    if(config.requestTrace===true&&url.origin===location.origin&&config.requestDiagnostics?.routes?.includes(url.pathname.slice(5))&&url.pathname.startsWith('/api/')&&(options?.mode||input?.mode)!=='no-cors'){
+      try{const headers=new Headers(options?.headers||input?.headers);const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);headers.set('x-portal-trace','tr-'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join(''));options={...options,headers};}catch{/* diagnostics cannot block the business request */}
+    }
     const background=options?.portalBackground===true;
-    if(options&&Object.hasOwn(options,'portalBackground')){const {portalBackground,...nativeOptions}=options;options=nativeOptions;}
+    const presentation=options?.portalFailureScope==='component'?'component':'global';
+    if(options&&(Object.hasOwn(options,'portalBackground')||Object.hasOwn(options,'portalFailureScope'))){const {portalBackground,portalFailureScope,...nativeOptions}=options;options=nativeOptions;}
+    const context=requestContext(url,input,options);
+    const serial=++requestSequence,key=context?.issueKey||url.pathname;
+    const outcome=state=>{if(serial>=(requestOutcomes.get(key)?.serial||0))requestOutcomes.set(key,{serial,state});if(requestOutcomes.size>64)requestOutcomes.delete(requestOutcomes.keys().next().value);};
+    if(context)context.isCurrent=()=>{const value=requestOutcomes.get(key);return value?.serial===serial&&value.state==='error';};
+    const requestFailure=(kind,area,status=0,resource='',assessment={})=>{outcome('error');return fail(kind,area,status,resource,{...assessment,...(context?{feature:context.feature,failureAction:context.action}:{}),...(context&&!assessment.issueCode?{issueCode:kind==='timeout'||assessment.failureCause==='timeout'?'timeout':kind==='response'?'invalid-response':kind==='network'||kind==='offline'?'connection':'unavailable'}:{})},presentation==='component'&&context?{...context,scope:context.scope==='record'?'record':'component'}:presentation==='component'?presentation:context||presentation);};
     const area = areaFor(url,options?.method||input?.method||'GET');
-    const requestKey=url.origin+url.pathname+':'+(options?.method||input?.method||'GET');
+    const started=Date.now(),initialDetails=requestDetails(url,input,options,started);
+    const requestKey=url.origin+url.pathname+':'+(options?.method||input?.method||'GET')+':'+(initialDetails.requestOperation||'');
     if (!area) return nativeFetch(input, options);
     let slowKey = '';
     // Observe elapsed time; do not cancel, replay or change the original request.
-    const timer = setTimeout(() => { slowKey = fail('timeout', area); }, 20000);
+    const timer = setTimeout(() => { slowKey = requestFailure('timeout', area,0,'',requestDetails(url,input,options,started,undefined,'fetch','timeout')); }, 20000);
     try {
       const response = await nativeFetch(input, options);
-      if (response.status >= 500) fail('server', area, response.status,'',evidence(requestKey,'server',area,response.status,background));
-      else if(response.status>=200&&response.status<400)recovered(requestKey);
+      if (response.status >= 500) requestFailure('server', area, response.status,'',{...requestDetails(url,input,options,started,response,'fetch','http'),...evidence(requestKey,'server',area,response.status,background)});
+      else if(response.status>=200&&response.status<400&&!failureCatalog)recovered(requestKey);
       if (response.status<500 && slowKey && last === slowKey) { notice?.dispose(); last = ''; }
       if(typeof response.json==='function'){
         const readJSON=response.json;
-        try{response.json=async function(...args){try{return await readJSON.apply(this,args);}catch(error){if(response.status>=200&&response.status<300)fail('response',area);throw error;}};}catch{}
+        try{response.json=async function(...args){const bodyTimer=failureCatalog?setTimeout(()=>requestFailure('timeout',area,0,'',requestDetails(url,input,options,started,response,'body','timeout')),20000):null;try{const value=await readJSON.apply(this,args);const issue=context&&(failureCatalog.semantic(value)||(!failureCatalog.valid(context.requestAction,context.requestOp,value)?'invalid-response':''));if(issue&&response.status<500)requestFailure('response',area,0,'',{...requestDetails(url,input,options,started,response,'body',issue==='invalid-response'?'schema':'dependency'),issueCode:issue});else if(response.status>=200&&response.status<300){outcome('success');recovered(requestKey);const keys=context&&failedRequests.get(context.feature);keys?.delete(context.issueKey||context.feature);const old=context&&visibleIssues.get(context.feature);if(old&&keys?.size===0)clearIssue(context.feature);}return value;}catch(error){if(response.status>=200&&response.status<300)requestFailure('response',area,0,'',requestDetails(url,input,options,started,response,'body','invalid-json'));throw error;}finally{if(bodyTimer)clearTimeout(bodyTimer);}};}catch{}
       }
       return response;
     } catch (error) {
       const signal = options?.signal || input?.signal;
-      if (!(error.name === 'AbortError' && signal?.aborted)) fail(navigator.onLine === false ? 'offline' : 'network', area,0,'',navigator.onLine===false?{}:evidence(requestKey,'network',area,0,background));
+      if (!(error.name === 'AbortError' && signal?.aborted)) requestFailure(navigator.onLine === false ? 'offline' : 'network', area,0,'',{...requestDetails(url,input,options,started,undefined,'fetch',error.name==='TimeoutError'?'timeout':'connection'),...(navigator.onLine===false?{}:evidence(requestKey,'network',area,0,background))});
       throw error;
     } finally { clearTimeout(timer); }
   };
   if(window.XMLHttpRequest){
     const prototype=window.XMLHttpRequest.prototype,open=prototype.open,send=prototype.send,requests=new WeakMap();
-    prototype.open=function(method,url,...args){const result=open.call(this,method,url,...args);try{requests.set(this,{area:areaFor(new URL(url,location.href),String(method))});}catch{}return result;};
+    prototype.open=function(method,url,...args){const result=open.call(this,method,url,...args);try{const parsed=new URL(url,location.href);requests.set(this,{url:parsed,method:String(method),area:areaFor(parsed,String(method))});}catch{}return result;};
     prototype.send=function(...args){
-      const area=requests.get(this)?.area;if(!area)return send.apply(this,args);
+      const request=requests.get(this),area=request?.area;if(!area)return send.apply(this,args);
+      if(config.requestTrace===true&&request.url.origin===location.origin&&request.url.pathname.startsWith('/api/')){try{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);request.traceId='tr-'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');this.setRequestHeader('x-portal-trace',request.traceId);}catch{request.traceId='';}}
+      const started=Date.now(),details=(cause,response)=>({...requestDetails(request.url,null,{method:request.method,body:args[0]},started,response,'fetch',cause),...(request.traceId?{traceId:request.traceId}:{})});
       let aborted=false,slowKey='';const onAbort=()=>{aborted=true;};
-      const timer=setTimeout(()=>{slowKey=fail('timeout',area);},20000);
+      const timer=setTimeout(()=>{slowKey=fail('timeout',area,0,'',details('timeout'));},20000);
       const cleanup=()=>{clearTimeout(timer);this.removeEventListener('abort',onAbort);this.removeEventListener('loadend',onEnd);};
-      const onEnd=()=>{cleanup();if(aborted)return;if(this.status>=500)fail('server',area,this.status);else if(this.status===0)fail(navigator.onLine===false?'offline':'network',area);else if(slowKey&&last===slowKey){notice?.dispose();last='';}};
+      const onEnd=()=>{cleanup();if(aborted)return;if(this.status>=500)fail('server',area,this.status,'',details('http',{status:this.status,headers:{get:key=>this.getResponseHeader(key)}}));else if(this.status===0)fail(navigator.onLine===false?'offline':'network',area,0,'',details('connection'));else if(slowKey&&last===slowKey){notice?.dispose();last='';}};
       this.addEventListener('abort',onAbort);this.addEventListener('loadend',onEnd);
       try{return send.apply(this,args);}catch(error){cleanup();throw error;}
     };
